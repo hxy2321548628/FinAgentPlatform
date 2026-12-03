@@ -104,10 +104,20 @@ async def test_the_agents_own_servers_and_this_rounds_are_merged() -> None:
 async def test_picking_what_the_agent_already_carries_does_not_double_count() -> None:
     bundled = server("bundled")
     config = AgentConfig(mcps=[McpReference(server_id=bundled.id, name=bundled.name)])
+    resolver = Resolver(bundled)
 
-    merged = await resolve_mcp_references(config, server_ids=[bundled.id], resolver=Resolver(bundled))
+    merged = await resolve_mcp_references(config, server_ids=[bundled.id], resolver=resolver)
 
     assert [one.name for one in merged.mcps] == ["bundled"]
+    assert resolver.calls == [bundled.id]
+
+
+async def test_an_inherited_service_disabled_after_publication_is_rejected_at_submission() -> None:
+    bundled = server("tushare", status=McpStatus.DISABLED)
+    config = AgentConfig(mcps=[McpReference(server_id=bundled.id, name=bundled.name)])
+
+    with pytest.raises(McpReferenceError, match="用不了"):
+        await resolve_mcp_references(config, server_ids=[], resolver=Resolver(bundled))
 
 
 async def test_the_union_is_capped_too() -> None:

@@ -73,4 +73,5 @@ async def resolve_reference(
         system_prompt=resolved.system_prompt,
         skills=resolved.skill_refs,
         subagents=resolved.subagent_refs or [],
+        mcps=resolved.mcp_refs or [],
     )

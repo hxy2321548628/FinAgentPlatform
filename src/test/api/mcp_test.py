@@ -14,7 +14,7 @@ from app.api.platform import Platform
 from app.auth.password import PasswordHasher
 from app.user.model import UserRole
 from app.user.repository import User
-from test.api.agent_test import as_user
+from test.api.agent_test import as_user, release, submit_review
 from test.api.conftest import login, signup
 
 MCP_PATH = "/api/mcp"
@@ -160,6 +160,48 @@ async def test_an_approved_server_becomes_visible_and_selectable(
     assert accepted.status_code == 202, accepted.text
     snapshot = accepted.json()["agent_config"]["mcps"]
     assert snapshot == [{"server_id": created["id"], "name": created["name"]}]
+
+
+@pytest.mark.parametrize("also_pick_mcp", [False, True])
+def test_a_shared_scene_freezes_its_mcp_in_the_run(
+    client: TestClient, teacher: User, administrator: User, reviewer: User, also_pick_mcp: bool
+) -> None:
+    as_user(client, teacher)
+    service = apply_for(client)
+    server_id = str(service["id"])
+    as_user(client, administrator)
+    approve(client, server_id)
+    scene = client.post(
+        "/api/agents",
+        json={
+            "name": "行情场景",
+            "description": "行情查询",
+            "subject": "金融学",
+            "system_prompt": "查行情",
+            "mcps": [server_id],
+        },
+    )
+    assert scene.status_code == 201, scene.text
+    scene_id = str(scene.json()["id"])
+    release(client, scene_id)
+    review_id = submit_review(client, scene_id)
+    as_user(client, reviewer)
+    assert client.post(f"/api/reviews/{review_id}", json={"approved": True}).status_code == 202
+
+    as_user(client, teacher)
+    thread_id = make_thread(client)
+    configured = client.patch(f"{THREAD_PATH}/{thread_id}", json={"agent_config": {"agent_id": scene_id}})
+    assert configured.status_code == 200, configured.text
+    body: Body = {"content": "查行情"}
+    if also_pick_mcp:
+        body["agent_config"] = {"agent_id": scene_id, "mcps": [server_id]}
+    accepted = client.post(f"{THREAD_PATH}/{thread_id}/runs", json=body)
+
+    assert accepted.status_code == 202, accepted.text
+    expected = [{"server_id": server_id, "name": service["name"]}]
+    assert accepted.json()["agent_config"].get("mcps", []) == expected
+    saved = client.get(f"/api/runs/{accepted.json()['id']}")
+    assert saved.json()["agent_config"]["mcps"] == expected
 
 
 async def test_an_application_declaring_write_operations_cannot_be_approved(

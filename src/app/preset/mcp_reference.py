@@ -53,42 +53,27 @@ async def resolve_mcp_references(
     Raises:
         McpReferenceError: 数量超限、没放行、已停用或工具名撞车。
     """
-    bundled = config.mcps
-    if not server_ids:
+    if not config.mcps and not server_ids:
         return config
-    if len(server_ids) > MAX_MCP_SERVER:
+    bundled_ids = [one.server_id for one in config.mcps]
+    unique_ids = list(dict.fromkeys(bundled_ids + server_ids))
+    if len(server_ids) > MAX_MCP_SERVER or len(unique_ids) > MAX_MCP_SERVER:
         raise McpReferenceError(TOO_MANY_MESSAGE)
 
     resolved: list[McpServer] = []
-    for server_id in server_ids:
+    for server_id in unique_ids:
         one = await resolver.get(server_id)
         if one is None or one.status is not McpStatus.ENABLED:
             logger.info("MCP 引用解析失败：server_id=%s", server_id)
             raise McpReferenceError(UNAVAILABLE_MESSAGE)
         resolved.append(one)
 
-    temporary = [McpReference(server_id=one.id, name=one.name) for one in resolved]
-    references = _unique_references([*bundled, *temporary])
-    if len(references) > MAX_MCP_SERVER:
-        raise McpReferenceError(TOO_MANY_MESSAGE)
-
     reserved = _reserved_collision(resolved)
     if reserved is not None:
         raise McpReferenceError(f"这个 MCP 声明的工具与平台内置工具重名，用不了：{reserved}")
 
+    references = [McpReference(server_id=one.id, name=one.name) for one in resolved]
     return config.model_copy(update={"mcps": references})
-
-
-def _unique_references(references: list[McpReference]) -> list[McpReference]:
-    """按 `{server_id, name}` 取并集，并保持主智能体自带引用在前。"""
-    unique: list[McpReference] = []
-    seen: set[tuple[str, str]] = set()
-    for reference in references:
-        identity = (reference.server_id, reference.name)
-        if identity not in seen:
-            unique.append(reference)
-            seen.add(identity)
-    return unique
 
 
 def _reserved_collision(servers: list[McpServer]) -> str | None:
